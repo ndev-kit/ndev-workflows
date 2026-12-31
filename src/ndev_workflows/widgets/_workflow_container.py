@@ -20,8 +20,42 @@ from magicgui.widgets import (
     Select,
 )
 
+from ._elide import elide_string
+
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import napari
+
+_IMAGE_PATTERNS = (
+    '*.tif',
+    '*.tiff',
+    '*.nd2',
+    '*.czi',
+    '*.lif',
+    '*.oib',
+    '*.png',
+    '*.jpg',
+    '*.jpeg',
+    '*.bmp',
+    '*.gif',
+)
+
+
+def _find_image_files(directory: Path) -> list[Path]:
+    """Return the images in a directory, naturally sorted.
+
+    Unlike ``discover_files``, this returns an empty list when there are no
+    images or when ``directory`` is a file.
+    """
+    from nbatch import discover_files
+
+    if directory.is_file():
+        return []
+    try:
+        return discover_files(directory, _IMAGE_PATTERNS)
+    except ValueError:  # no files match
+        return []
 
 
 class WorkflowContainer(Container):
@@ -221,19 +255,24 @@ class WorkflowContainer(Container):
 
     def _get_image_info(self):
         """Get channels and dims from first image in the directory."""
-        from ndevio import helpers, nImage
+        from ndevio import nImage
 
-        self.image_dir, self.image_files = helpers.get_directory_and_files(
-            self.image_directory.value,
-        )
+        directory = self.image_directory.value
+        self.image_files = _find_image_files(directory)
+        self.image_dir = directory
         img = nImage(self.image_files[0])
 
-        self._channel_names = helpers.get_channel_names(img)
+        # the batch reads the channels of an RGB image from S
+        self._channel_names = (
+            ['red', 'green', 'blue']
+            if 'S' in img.dims.order
+            else img.channel_names
+        )
 
         for widget in self._batch_roots_container:
             widget.choices = self._channel_names
 
-        self._squeezed_img_dims = helpers.get_squeezed_dim_order(img)
+        self._squeezed_img_dims = img.squeezed_dims
         return self._squeezed_img_dims
 
     def _update_layer_choices(self):
@@ -244,13 +283,11 @@ class WorkflowContainer(Container):
 
     def _update_roots(self):
         """Get the roots from the workflow and update the ComboBox widgets."""
-        from ndevio import helpers
-
         self._batch_roots_container.clear()
         self._viewer_roots_container.clear()
 
         for idx, root in enumerate(self.workflow.roots()):
-            short_root = helpers.elide_string(root, max_length=12)
+            short_root = elide_string(root, max_length=12)
 
             batch_root_combo = ComboBox(
                 label=f'Root {idx}: {short_root}',
@@ -322,13 +359,11 @@ class WorkflowContainer(Container):
 
         Used for v3 format metadata preview.
         """
-        from ndevio import helpers
-
         self._batch_roots_container.clear()
         self._viewer_roots_container.clear()
 
         for idx, root in enumerate(roots):
-            short_root = helpers.elide_string(root, max_length=12)
+            short_root = elide_string(root, max_length=12)
 
             batch_root_combo = ComboBox(
                 label=f'Root {idx}: {short_root}',
